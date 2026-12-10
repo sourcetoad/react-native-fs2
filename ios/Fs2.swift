@@ -209,13 +209,13 @@ final class Fs2: HybridFs2Spec, @unchecked Sendable {
 
     switch fileProtection {
     case .nsfileprotectionnone:
-      return [.protectionKey: FileProtectionType.nsfileprotectionnone]
+      return [.protectionKey: Foundation.FileProtectionType.none]
     case .nsfileprotectioncomplete:
-      return [.protectionKey: FileProtectionType.nsfileprotectioncomplete]
+      return [.protectionKey: Foundation.FileProtectionType.complete]
     case .nsfileprotectioncompleteunlessopen:
-      return [.protectionKey: FileProtectionType.nsfileprotectioncompleteunlessopen]
+      return [.protectionKey: Foundation.FileProtectionType.completeUnlessOpen]
     case .nsfileprotectioncompleteuntilfirstuserauthentication:
-      return [.protectionKey: FileProtectionType.nsfileprotectioncompleteuntilfirstuserauthentication]
+      return [.protectionKey: Foundation.FileProtectionType.completeUntilFirstUserAuthentication]
     @unknown default:
       return [:]
     }
