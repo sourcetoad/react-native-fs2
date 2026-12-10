@@ -3,7 +3,7 @@ require "json"
 package = JSON.parse(File.read(File.join(__dir__, "package.json")))
 
 # react-native-fs2 5.x builds through Swift Package Manager (Package.swift).
-# React Native CLI 20 still needs a podspec to discover iOS dependencies; CocoaPods apps must use react-native-fs2 4.x.
+# The React Native CLI still needs a podspec to discover iOS dependencies; CocoaPods apps must use react-native-fs2 4.x.
 Pod::Spec.new do |s|
   s.name         = "RNFS2"
   s.version      = package["version"]
