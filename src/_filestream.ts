@@ -3,8 +3,7 @@
  *
  * @beta Every export in this module is beta and may change without a major version bump.
  */
-import { NitroModules } from 'react-native-nitro-modules';
-import type { Fs2Stream } from './nitro/Fs2Stream.nitro';
+import { Fs2Stream } from './nitro/Fs2Stream.nitro';
 import type {
   ReadStreamHandle as ReadStreamHandleNitro,
   WriteStreamHandle as WriteStreamHandleNitro,
@@ -58,8 +57,7 @@ export type { Encoding } from './types';
 /**
  * Get the Nitro module instance for stream functionality
  */
-const RNFS2StreamNitro =
-  NitroModules.createHybridObject<Fs2Stream>('Fs2Stream');
+const RNFS2StreamNitro = new Fs2Stream();
 
 /**
  * Enhanced ReadStreamHandle with control methods

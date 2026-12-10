@@ -48,7 +48,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "clean": "del-cli android/build example/android/build example/android/app/build example/ios/build lib",
-    "prepare": "bob build",
+    "prepare": "npm run nitrogen && bob build",
     "nitrogen": "nitrogen",
     "verify:device": "node scripts/verify-device.mjs"
   },
@@ -135,16 +135,10 @@
     "output": "lib",
     "targets": [
       [
-        "custom",
-        {
-          "script": "nitrogen",
-          "clean": "nitrogen/"
-        }
-      ],
-      [
         "module",
         {
-          "esm": false
+          "esm": false,
+          "configFile": true
         }
       ],
       [

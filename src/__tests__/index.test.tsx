@@ -3,8 +3,14 @@
 // `../index` has already captured the stub and would swap it for a different object.
 var mockNitro: any;
 
-jest.mock('react-native-nitro-modules', () => ({
-  NitroModules: { createHybridObject: () => (mockNitro ??= {}) },
+jest.mock('../nitro/Fs2.nitro', () => ({
+  Fs2: jest.fn().mockImplementation(() => (mockNitro ??= {})),
+}));
+jest.mock('../nitro/Fs2Stream.nitro', () => ({
+  Fs2Stream: jest.fn().mockImplementation(() => (mockNitro ??= {})),
+}));
+jest.mock('../nitro/MediaStore.nitro', () => ({
+  MediaStore: jest.fn().mockImplementation(() => (mockNitro ??= {})),
 }));
 
 import RNFS from '../index';
