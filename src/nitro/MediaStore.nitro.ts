@@ -1,4 +1,6 @@
-import type { HybridObject, Int64 } from 'react-native-nitro-modules';
+import { Android, Apple, type HybridObject, type Int64 } from 'nitro-core';
+
+export * from '#nitro/MediaStore';
 
 export type MediaCollectionType = 'Audio' | 'Video' | 'Image' | 'Download';
 
@@ -25,10 +27,11 @@ export interface MediaStoreSearchOptions {
   mediaType: MediaCollectionType; // Which collection to query
 }
 
-export interface MediaStore extends HybridObject<{
-  ios: 'swift';
-  android: 'kotlin';
-}> {
+@Apple({ language: 'swift', implementation: { className: 'MediaStore' } })
+@Android({ language: 'kotlin', implementation: { className: 'MediaStore' } })
+export declare class MediaStore extends HybridObject {
+  public constructor();
+
   mediaStoreCreateFile(
     fileDescription: FileDescription,
     mediaCollection: MediaCollectionType

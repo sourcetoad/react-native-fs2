@@ -1,4 +1,6 @@
-import type { HybridObject, Int64 } from 'react-native-nitro-modules';
+import { Android, Apple, type HybridObject, type Int64 } from 'nitro-core';
+
+export * from '#nitro/Fs2Stream';
 
 export interface ReadStreamOptions {
   bufferSize?: number;
@@ -65,10 +67,11 @@ export interface WriteStreamErrorEvent {
   code?: string;
 }
 
-export interface Fs2Stream extends HybridObject<{
-  ios: 'swift';
-  android: 'kotlin';
-}> {
+@Apple({ language: 'swift', implementation: { className: 'Fs2Stream' } })
+@Android({ language: 'kotlin', implementation: { className: 'Fs2Stream' } })
+export declare class Fs2Stream extends HybridObject {
+  public constructor();
+
   // File Stream APIs
   createReadStream(
     path: string,
