@@ -19,3 +19,12 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Workaround: react-native-nitro-modules 1.0 nightly misses FOLLY_NO_CONFIG with RN 0.89 prefab; remove when fixed upstream.
+subprojects { p ->
+    if (p.name == "react-native-nitro-modules") {
+        p.plugins.withId("com.android.library") {
+            p.android.defaultConfig.externalNativeBuild.cmake.cppFlags("-DFOLLY_NO_CONFIG=1")
+        }
+    }
+}

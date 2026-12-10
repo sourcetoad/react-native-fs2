@@ -2,7 +2,6 @@ package com.rnfs2
 
 import android.os.Build
 import android.util.Log
-import com.margelo.nitro.core.AnyMap
 import com.margelo.nitro.fs2.*
 import java.io.BufferedInputStream
 import java.io.FileOutputStream
@@ -178,14 +177,9 @@ class Downloader {
                         }
                     }
 
-                    val tempHeaderMap = AnyMap()
-                    responseHeaders.forEach { (key, value) ->
-                        tempHeaderMap.setString(key, value)
-                    }
-
                     val beginEvent = DownloadEventResult(
                         jobId = jobId.toDouble(),
-                        headers = tempHeaderMap,
+                        headers = responseHeaders,
                         contentLength = lengthOfFile.toDouble(),
                         statusCode = null,
                         bytesWritten = null,
