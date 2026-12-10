@@ -382,7 +382,7 @@ final class Fs2Stream: HybridFs2StreamSpec, @unchecked Sendable {
       self.withRegistry { self.writeStreams[streamId] = state }
 
       // Start background write task
-      state.task = Task(priority: .background) { [weak self] in
+      state.task = Task(priority: .userInitiated) { [weak self] in
         guard let self = self, let stream = state.writeBufferStream else {
           return
         }
@@ -511,7 +511,7 @@ final class Fs2Stream: HybridFs2StreamSpec, @unchecked Sendable {
 
       state.pauseStream = pauseStream
       state.pauseStreamContinuation = pauseContinuation
-      state.task = Task(priority: .background) { [weak self] in
+      state.task = Task(priority: .userInitiated) { [weak self] in
         guard let self = self else { return }
         var bytesReadTotal: Int64 = 0
         // One buffer for the whole stream, sized exactly. The pool this replaced bucketed at
