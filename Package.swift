@@ -1,5 +1,6 @@
 // swift-tools-version: 6.4
 
+import Foundation
 import PackageDescription
 
 let package = Package(
@@ -7,11 +8,21 @@ let package = Package(
     platforms: [.iOS(.v16)]
 )
 
-addNitrogenTargets(to: package, swiftSources: ["ios"])
+// Only the Swift files are sources: a resource inside a sources directory is compiled as a source
+// ("no rule to process file") and declaring it as a resource too fails with "duplicate rule found".
+let swiftSources = ((try? FileManager.default.contentsOfDirectory(atPath: Context.packageDirectory + "/ios")) ?? [])
+    .filter { $0.hasSuffix(".swift") }
+    .sorted()
+    .map { "ios/" + $0 }
 
-// Ship the privacy manifest with the RNFS2 Swift target (was RNFS_PrivacyInfo bundle in the podspec).
+addNitrogenTargets(to: package, swiftSources: swiftSources)
+
+// Ship the privacy manifest in the RNFS2 resource bundle (was the RNFS_PrivacyInfo bundle in the podspec).
+// addNitrogenTargets excludes every non-source file in ios/, so un-exclude it before declaring it.
+let privacyManifest = "ios/PrivacyInfo.xcprivacy"
 if let target = package.targets.first(where: { $0.name == "RNFS2" }) {
-    target.resources = (target.resources ?? []) + [.copy("ios/PrivacyInfo.xcprivacy")]
+    target.exclude.removeAll { $0 == privacyManifest }
+    target.resources = (target.resources ?? []) + [.copy(privacyManifest)]
 }
 
 // nitrogen:begin
