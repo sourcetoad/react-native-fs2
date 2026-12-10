@@ -1,7 +1,11 @@
 import Foundation
 import NitroModules
 
-class Fs2Stream: HybridFs2StreamSpec {
+/// `@unchecked Sendable`: Nitro's `.async` and the read/write loop `Task`s take `sending` closures that
+/// capture `self`. Every mutable dictionary below is read and written only inside `withRegistry`
+/// (`registryLock`). The generated `HybridFs2StreamSpec_base` superclass is not `Sendable`, so the
+/// conformance cannot be checked.
+final class Fs2Stream: HybridFs2StreamSpec, @unchecked Sendable {
   /// Mirrors MAX_STREAM_BUFFER_SIZE in src/_filestream.ts.
   static let maxBufferSize = 16 * 1024 * 1024
 
@@ -22,7 +26,8 @@ class Fs2Stream: HybridFs2StreamSpec {
   /// Each accessor takes the lock for a single field access and releases it immediately. No
   /// critical section spans an `await`, so the background tasks cannot deadlock against the
   /// JS thread.
-  private class ReadStreamState {
+  /// `@unchecked Sendable`: `fileURL` and `options` are immutable, every other field is behind `lock`.
+  private final class ReadStreamState: @unchecked Sendable {
     /// Opened in `startReadStream`, not at create: a stream that is created and never started
     /// would otherwise hold a descriptor for the life of the process.
     let fileURL: URL
@@ -111,12 +116,14 @@ class Fs2Stream: HybridFs2StreamSpec {
   /// flag is what makes `await flush()` mean anything: the flag it replaced was only consulted
   /// *after the next chunk*, so a flush with no write behind it never synced at all, and the
   /// promise resolved either way.
-  private struct WriteCommand {
+  private struct WriteCommand: Sendable {
     let data: Data?
     let completion: CheckedContinuation<Void, Error>?
   }
 
-  private class WriteStreamState {
+  /// `@unchecked Sendable`: `fileHandle`, `options`, `queue` and `capacity` are immutable, every other
+  /// field is behind `lock`.
+  private final class WriteStreamState: @unchecked Sendable {
     let fileHandle: FileHandle
     let options: WriteStreamOptions?
     let queue = DispatchQueue(label: "com.margelo.nitro.fs2.writequeue")
@@ -242,13 +249,13 @@ class Fs2Stream: HybridFs2StreamSpec {
 
   // MARK: - Event Listener Maps
 
-  private var readStreamDataListeners: [String: (ReadStreamDataEvent) -> Promise<Promise<Bool>>] = [:]
-  private var readStreamProgressListeners: [String: (ReadStreamProgressEvent) -> Void] = [:]
-  private var readStreamEndListeners: [String: (ReadStreamEndEvent) -> Void] = [:]
-  private var readStreamErrorListeners: [String: (ReadStreamErrorEvent) -> Void] = [:]
-  private var writeStreamProgressListeners: [String: (WriteStreamProgressEvent) -> Void] = [:]
-  private var writeStreamFinishListeners: [String: (WriteStreamFinishEvent) -> Void] = [:]
-  private var writeStreamErrorListeners: [String: (WriteStreamErrorEvent) -> Void] = [:]
+  private var readStreamDataListeners: [String: any Callback<(ReadStreamDataEvent), any Promise<Bool>>] = [:]
+  private var readStreamProgressListeners: [String: any Callback<(ReadStreamProgressEvent), Void>] = [:]
+  private var readStreamEndListeners: [String: any Callback<(ReadStreamEndEvent), Void>] = [:]
+  private var readStreamErrorListeners: [String: any Callback<(ReadStreamErrorEvent), Void>] = [:]
+  private var writeStreamProgressListeners: [String: any Callback<(WriteStreamProgressEvent), Void>] = [:]
+  private var writeStreamFinishListeners: [String: any Callback<(WriteStreamFinishEvent), Void>] = [:]
+  private var writeStreamErrorListeners: [String: any Callback<(WriteStreamErrorEvent), Void>] = [:]
 
   // MARK: - Registry Access
 
@@ -265,7 +272,7 @@ class Fs2Stream: HybridFs2StreamSpec {
   /// Hands `event` to the JS consumer and waits for it to finish with the chunk.
   ///
   /// The JS callback is declared as returning `Promise<boolean>`, which Nitro delivers here as
-  /// a `Promise<Promise<Bool>>`: the outer one resolves once the callback has run on the JS
+  /// a `Promise<any Promise<Bool>>` from `callAsync`: the outer one resolves once the callback has run on the JS
   /// thread, the inner one once the promise it returned settles. The value is ignored - see
   /// `Fs2Stream.nitro.ts` for why it is not `void`. Awaiting both is the whole of
   /// the read path's back-pressure. Without it the loop reads at disk speed while every chunk
@@ -277,7 +284,7 @@ class Fs2Stream: HybridFs2StreamSpec {
   /// otherwise park the loop on an open descriptor for the life of the process.
   private func deliver(
     _ event: ReadStreamDataEvent,
-    to listener: (ReadStreamDataEvent) -> Promise<Promise<Bool>>,
+    to listener: any Callback<(ReadStreamDataEvent), any Promise<Bool>>,
     state: ReadStreamState
   ) async throws -> Bool {
     let (acks, ackContinuation) = AsyncStream<Error?>.makeStream()
@@ -289,18 +296,20 @@ class Fs2Stream: HybridFs2StreamSpec {
       return false
     }
 
-    let settle: (Error?) -> Void = { error in
+    // `@Sendable`: Nitro runs promise listeners on whichever thread settles the promise.
+    let settle: @Sendable (Error?) -> Void = { error in
       ackContinuation.yield(error)
       ackContinuation.finish()
     }
 
-    listener(event)
-      .then({ inner in
-        inner
-          .then({ _ in settle(nil) })
-          .catch({ error in settle(error) })
-      })
-      .catch({ error in settle(error) })
+    // Annotated so the synchronous `callAsync` (returns the promise) wins over the `async throws`
+    // overload Nitro also offers in async contexts.
+    let outer: any Promise<any Promise<Bool>> = listener.callAsync(event)
+    outer.addOnResolvedListener { inner in
+      inner.addOnResolvedListener { _ in settle(nil) }
+      inner.addOnRejectedListener { error in settle(error) }
+    }
+    outer.addOnRejectedListener { error in settle(error) }
 
     var iterator = acks.makeAsyncIterator()
     let outcome = await iterator.next()
@@ -313,8 +322,8 @@ class Fs2Stream: HybridFs2StreamSpec {
 
   // MARK: - Read Stream Methods
 
-  func createReadStream(path: String, options: ReadStreamOptions?) throws -> Promise<ReadStreamHandle> {
-    return Promise.async {
+  func createReadStream(path: String, options: ReadStreamOptions?) throws -> any Promise<ReadStreamHandle> {
+    return .async {
       let fileURL = URL(fileURLWithPath: path)
       guard FileManager.default.fileExists(atPath: fileURL.path) else {
         throw StreamError.notFound(path: path)
@@ -329,8 +338,8 @@ class Fs2Stream: HybridFs2StreamSpec {
     }
   }
 
-  func createWriteStream(path: String, options: WriteStreamOptions?) throws -> Promise<WriteStreamHandle> {
-    return Promise.async {
+  func createWriteStream(path: String, options: WriteStreamOptions?) throws -> any Promise<WriteStreamHandle> {
+    return .async {
       let fileURL = URL(fileURLWithPath: path)
       if options?.createDirectories == true {
         let parent = fileURL.deletingLastPathComponent()
@@ -403,7 +412,7 @@ class Fs2Stream: HybridFs2StreamSpec {
             command.completion?.resume()
 
             state.position += Int64(data.count)
-            self.withRegistry { self.writeStreamProgressListeners[streamId] }?(WriteStreamProgressEvent(
+            self.withRegistry { self.writeStreamProgressListeners[streamId] }?.callAndForget(WriteStreamProgressEvent(
               streamId: streamId,
               bytesWritten: state.position,
               lastChunkSize: Int64(data.count)
@@ -411,7 +420,7 @@ class Fs2Stream: HybridFs2StreamSpec {
           }
         } catch {
           hadError = true
-          self.withRegistry { self.writeStreamErrorListeners[streamId] }?(WriteStreamErrorEvent(
+          self.withRegistry { self.writeStreamErrorListeners[streamId] }?.callAndForget(WriteStreamErrorEvent(
             streamId: streamId,
             error: StreamError.ioError(message: error.localizedDescription).errorDescription ?? "Unknown error",
             code: nil
@@ -429,7 +438,7 @@ class Fs2Stream: HybridFs2StreamSpec {
         try? state.fileHandle.synchronize()
         try? state.fileHandle.close()
 
-        self.withRegistry { self.writeStreamFinishListeners[streamId] }?(WriteStreamFinishEvent(
+        self.withRegistry { self.writeStreamFinishListeners[streamId] }?.callAndForget(WriteStreamFinishEvent(
           streamId: streamId,
           bytesWritten: state.position,
           success: !hadError
@@ -445,8 +454,8 @@ class Fs2Stream: HybridFs2StreamSpec {
 
   // MARK: - Read Stream Control
 
-  func startReadStream(streamId: String) throws -> Promise<Void> {
-    return Promise.async {
+  func startReadStream(streamId: String) throws -> any Promise<Void> {
+    return .async {
       guard let state = self.withRegistry({ self.readStreams[streamId] }) else {
         throw StreamError.invalidStream(streamId: streamId)
       }
@@ -563,7 +572,7 @@ class Fs2Stream: HybridFs2StreamSpec {
             bytesReadTotal += Int64(bytesRead)
             chunk += 1
 
-            self.withRegistry { self.readStreamProgressListeners[streamId] }?(ReadStreamProgressEvent(
+            self.withRegistry { self.readStreamProgressListeners[streamId] }?.callAndForget(ReadStreamProgressEvent(
               streamId: streamId,
               bytesRead: bytesReadTotal,
               totalBytes: rangeTotal,
@@ -575,7 +584,7 @@ class Fs2Stream: HybridFs2StreamSpec {
             }
           }
 
-          self.withRegistry { self.readStreamEndListeners[streamId] }?(ReadStreamEndEvent(
+          self.withRegistry { self.readStreamEndListeners[streamId] }?.callAndForget(ReadStreamEndEvent(
             streamId: streamId,
             bytesRead: bytesReadTotal,
             success: !state.closedByCaller
@@ -588,7 +597,7 @@ class Fs2Stream: HybridFs2StreamSpec {
             NSLog("[RNFS2] Read stream %@ failed with no error listener attached: %@",
                   streamId, error.localizedDescription)
           }
-          self.withRegistry { self.readStreamErrorListeners[streamId] }?(ReadStreamErrorEvent(
+          self.withRegistry { self.readStreamErrorListeners[streamId] }?.callAndForget(ReadStreamErrorEvent(
             streamId: streamId,
             error: StreamError.ioError(message: error.localizedDescription).errorDescription ?? "Unknown error",
             code: nil
@@ -610,8 +619,8 @@ class Fs2Stream: HybridFs2StreamSpec {
     }
   }
 
-  func pauseReadStream(streamId: String) throws -> Promise<Void> {
-    return Promise.async {
+  func pauseReadStream(streamId: String) throws -> any Promise<Void> {
+    return .async {
       guard let state = self.withRegistry({ self.readStreams[streamId] }) else {
         throw StreamError.invalidStream(streamId: streamId)
       }
@@ -628,8 +637,8 @@ class Fs2Stream: HybridFs2StreamSpec {
     }
   }
 
-  func resumeReadStream(streamId: String) throws -> Promise<Void> {
-    return Promise.async {
+  func resumeReadStream(streamId: String) throws -> any Promise<Void> {
+    return .async {
       guard let state = self.withRegistry({ self.readStreams[streamId] }) else {
         throw StreamError.invalidStream(streamId: streamId)
       }
@@ -649,8 +658,8 @@ class Fs2Stream: HybridFs2StreamSpec {
     }
   }
 
-  func closeReadStream(streamId: String) throws -> Promise<Void> {
-    return Promise.async {
+  func closeReadStream(streamId: String) throws -> any Promise<Void> {
+    return .async {
       guard let state = self.withRegistry({ self.readStreams.removeValue(forKey: streamId) }) else {
         throw StreamError.invalidStream(streamId: streamId)
       }
@@ -679,8 +688,8 @@ class Fs2Stream: HybridFs2StreamSpec {
     }
   }
 
-  func isReadStreamActive(streamId: String) throws -> Promise<Bool> {
-    return Promise.async {
+  func isReadStreamActive(streamId: String) throws -> any Promise<Bool> {
+    return .async {
       guard let state = self.withRegistry({ self.readStreams[streamId] }) else {
         throw StreamError.invalidStream(streamId: streamId)
       }
@@ -690,24 +699,26 @@ class Fs2Stream: HybridFs2StreamSpec {
 
   // MARK: - Write Stream Control
 
-  func writeToStream(streamId: String, data: ArrayBuffer) throws -> Promise<Void> {
+  func writeToStream(streamId: String, data: ArrayBuffer) throws -> any Promise<Void> {
     // Buffers arriving from JS are non-owning and unsafe past this synchronous
     // call; ones that already own their memory need no copy at all.
-    let copiedBuffer = data.asOwning()
+    // `ArrayBuffer` is a non-`Sendable` C++ type, so it is turned into `Data` (which is) before
+    // `.async` takes the closure across threads.
+    let copiedData = data.asOwning().toData(copyIfNeeded: true)
 
-    return Promise.async {
+    return .async {
       guard let state = self.withRegistry({ self.writeStreams[streamId] }) else {
-        throw RuntimeError.error(withMessage: "ENOENT: No such write stream: \(streamId)")
+        throw RuntimeError("ENOENT: No such write stream: \(streamId)")
       }
 
-      if !state.isActive { throw RuntimeError.error(withMessage: "EPIPE: Write stream is not active: \(streamId)") }
+      if !state.isActive { throw RuntimeError("EPIPE: Write stream is not active: \(streamId)") }
 
       // Check if task is cancelled BEFORE yielding data to prevent data loss
       if let task = state.task, task.isCancelled {
-        throw RuntimeError.error(withMessage: "EPIPE: Write job is not active")
+        throw RuntimeError("EPIPE: Write job is not active")
       }
 
-      let data = copiedBuffer.toData(copyIfNeeded: true)
+      let data = copiedData
 
       // Suspends while the queue is full: this promise resolving is the caller's signal that
       // there is room, which is what `bufferSize` now bounds.
@@ -718,15 +729,15 @@ class Fs2Stream: HybridFs2StreamSpec {
               WriteCommand(data: data, completion: nil)),
             case .enqueued = yielded else {
         state.release(data.count)
-        throw RuntimeError.error(withMessage: "EPIPE: Write stream is not active: \(streamId)")
+        throw RuntimeError("EPIPE: Write stream is not active: \(streamId)")
       }
     }
   }
 
-  func flushWriteStream(streamId: String) throws -> Promise<Void> {
-    return Promise.async {
+  func flushWriteStream(streamId: String) throws -> any Promise<Void> {
+    return .async {
       guard let state = self.withRegistry({ self.writeStreams[streamId] }) else {
-        throw RuntimeError.error(withMessage: "ENOENT: No such write stream: \(streamId)")
+        throw RuntimeError("ENOENT: No such write stream: \(streamId)")
       }
 
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -735,17 +746,17 @@ class Fs2Stream: HybridFs2StreamSpec {
                 WriteCommand(data: nil, completion: continuation)),
               case .enqueued = yielded else {
           continuation.resume(throwing:
-            RuntimeError.error(withMessage: "EPIPE: Write stream is not active: \(streamId)"))
+            RuntimeError("EPIPE: Write stream is not active: \(streamId)"))
           return
         }
       }
     }
   }
 
-  func closeWriteStream(streamId: String) throws -> Promise<Void> {
-    return Promise.async {
+  func closeWriteStream(streamId: String) throws -> any Promise<Void> {
+    return .async {
       guard let state = self.withRegistry({ self.writeStreams.removeValue(forKey: streamId) }) else {
-        throw RuntimeError.error(withMessage: "ENOENT: No such write stream: \(streamId)")
+        throw RuntimeError("ENOENT: No such write stream: \(streamId)")
       }
 
       // `writeToStream` only enqueues - it resolves as soon as the chunk is accepted, not
@@ -768,28 +779,28 @@ class Fs2Stream: HybridFs2StreamSpec {
     }
   }
 
-  func isWriteStreamActive(streamId: String) throws -> Promise<Bool> {
-    return Promise.async {
+  func isWriteStreamActive(streamId: String) throws -> any Promise<Bool> {
+    return .async {
       guard let state = self.withRegistry({ self.writeStreams[streamId] }) else {
-        throw RuntimeError.error(withMessage: "ENOENT: No such write stream: \(streamId)")
+        throw RuntimeError("ENOENT: No such write stream: \(streamId)")
       }
       return state.isActive
     }
   }
 
-  func getWriteStreamPosition(streamId: String) throws -> Promise<Int64> {
-    return Promise.async {
+  func getWriteStreamPosition(streamId: String) throws -> any Promise<Int64> {
+    return .async {
       guard let state = self.withRegistry({ self.writeStreams[streamId] }) else {
-        throw RuntimeError.error(withMessage: "ENOENT: No such write stream: \(streamId)")
+        throw RuntimeError("ENOENT: No such write stream: \(streamId)")
       }
       return state.position
     }
   }
 
-  func endWriteStream(streamId: String) throws -> Promise<Void> {
-    return Promise.async {
+  func endWriteStream(streamId: String) throws -> any Promise<Void> {
+    return .async {
       guard let state = self.withRegistry({ self.writeStreams[streamId] }) else {
-        throw RuntimeError.error(withMessage: "ENOENT: No such write stream: \(streamId)")
+        throw RuntimeError("ENOENT: No such write stream: \(streamId)")
       }
 
       // Before finishing: a write racing the drain would otherwise yield into a finished
@@ -806,38 +817,38 @@ class Fs2Stream: HybridFs2StreamSpec {
 
   // MARK: - Event Listener Registration
 
-  func listenToReadStreamData(streamId: String, onData: @escaping (ReadStreamDataEvent) -> Promise<Promise<Bool>>) throws -> () -> Void {
+  func listenToReadStreamData(streamId: String, onData: any Callback<(ReadStreamDataEvent), any Promise<Bool>>) throws -> any Callback<(), Void> {
     withRegistry { self.readStreamDataListeners[streamId] = onData }
-    return { [weak self] in self?.withRegistry { _ = self?.readStreamDataListeners.removeValue(forKey: streamId) } }
+    return .native { [weak self] in self?.withRegistry { _ = self?.readStreamDataListeners.removeValue(forKey: streamId) } }
   }
 
-  func listenToReadStreamProgress(streamId: String, onProgress: @escaping (ReadStreamProgressEvent) -> Void) throws -> () -> Void {
+  func listenToReadStreamProgress(streamId: String, onProgress: any Callback<(ReadStreamProgressEvent), Void>) throws -> any Callback<(), Void> {
     withRegistry { self.readStreamProgressListeners[streamId] = onProgress }
-    return { [weak self] in self?.withRegistry { _ = self?.readStreamProgressListeners.removeValue(forKey: streamId) } }
+    return .native { [weak self] in self?.withRegistry { _ = self?.readStreamProgressListeners.removeValue(forKey: streamId) } }
   }
 
-  func listenToReadStreamEnd(streamId: String, onEnd: @escaping (ReadStreamEndEvent) -> Void) throws -> () -> Void {
+  func listenToReadStreamEnd(streamId: String, onEnd: any Callback<(ReadStreamEndEvent), Void>) throws -> any Callback<(), Void> {
     withRegistry { self.readStreamEndListeners[streamId] = onEnd }
-    return { [weak self] in self?.withRegistry { _ = self?.readStreamEndListeners.removeValue(forKey: streamId) } }
+    return .native { [weak self] in self?.withRegistry { _ = self?.readStreamEndListeners.removeValue(forKey: streamId) } }
   }
 
-  func listenToReadStreamError(streamId: String, onError: @escaping (ReadStreamErrorEvent) -> Void) throws -> () -> Void {
+  func listenToReadStreamError(streamId: String, onError: any Callback<(ReadStreamErrorEvent), Void>) throws -> any Callback<(), Void> {
     withRegistry { self.readStreamErrorListeners[streamId] = onError }
-    return { [weak self] in self?.withRegistry { _ = self?.readStreamErrorListeners.removeValue(forKey: streamId) } }
+    return .native { [weak self] in self?.withRegistry { _ = self?.readStreamErrorListeners.removeValue(forKey: streamId) } }
   }
 
-  func listenToWriteStreamProgress(streamId: String, onProgress: @escaping (WriteStreamProgressEvent) -> Void) throws -> () -> Void {
+  func listenToWriteStreamProgress(streamId: String, onProgress: any Callback<(WriteStreamProgressEvent), Void>) throws -> any Callback<(), Void> {
     withRegistry { self.writeStreamProgressListeners[streamId] = onProgress }
-    return { [weak self] in self?.withRegistry { _ = self?.writeStreamProgressListeners.removeValue(forKey: streamId) } }
+    return .native { [weak self] in self?.withRegistry { _ = self?.writeStreamProgressListeners.removeValue(forKey: streamId) } }
   }
 
-  func listenToWriteStreamFinish(streamId: String, onFinish: @escaping (WriteStreamFinishEvent) -> Void) throws -> () -> Void {
+  func listenToWriteStreamFinish(streamId: String, onFinish: any Callback<(WriteStreamFinishEvent), Void>) throws -> any Callback<(), Void> {
     withRegistry { self.writeStreamFinishListeners[streamId] = onFinish }
-    return { [weak self] in self?.withRegistry { _ = self?.writeStreamFinishListeners.removeValue(forKey: streamId) } }
+    return .native { [weak self] in self?.withRegistry { _ = self?.writeStreamFinishListeners.removeValue(forKey: streamId) } }
   }
 
-  func listenToWriteStreamError(streamId: String, onError: @escaping (WriteStreamErrorEvent) -> Void) throws -> () -> Void {
+  func listenToWriteStreamError(streamId: String, onError: any Callback<(WriteStreamErrorEvent), Void>) throws -> any Callback<(), Void> {
     withRegistry { self.writeStreamErrorListeners[streamId] = onError }
-    return { [weak self] in self?.withRegistry { _ = self?.writeStreamErrorListeners.removeValue(forKey: streamId) } }
+    return .native { [weak self] in self?.withRegistry { _ = self?.writeStreamErrorListeners.removeValue(forKey: streamId) } }
   }
 }

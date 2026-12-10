@@ -25,6 +25,7 @@
     "nitrogen",
     "nitro.json",
     "*.podspec",
+    "Package.swift",
     "react-native.config.js",
     "!ios/build",
     "!android/build",
@@ -37,6 +38,12 @@
     "!**/__mocks__",
     "!**/.*"
   ],
+  "swiftpmConfig": {
+    "name": "RNFS2",
+    "dependencies": [
+      "react-native-nitro-modules"
+    ]
+  },
   "scripts": {
     "example": "cd example && npm i",
     "example:android": "cd example && npm run android",

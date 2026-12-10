@@ -2,7 +2,11 @@ import CommonCrypto
 import Foundation
 import NitroModules
 
-class Fs2: HybridFs2Spec {
+/// `@unchecked Sendable`: Nitro's `.async` takes a `sending` closure, and every one here captures
+/// `self`. The directory paths are immutable `let`s, and every mutable dictionary below is read
+/// and written only inside `downloaderQueue.sync`, a serial queue. The generated
+/// `HybridFs2Spec_base` superclass is not `Sendable`, so the conformance cannot be checked.
+final class Fs2: HybridFs2Spec, @unchecked Sendable {
   public let cachesDirectoryPath: String
   public let documentDirectoryPath: String
   public let temporaryDirectoryPath: String
@@ -25,11 +29,11 @@ class Fs2: HybridFs2Spec {
   private let downloader = Downloader()
   
   // Store DownloadCallbacksHolder per jobId
-  private var beginListeners: [Double: (DownloadEventResult) -> Void] = [:]
-  private var progressListeners: [Double: (DownloadEventResult) -> Void] = [:]
-  private var completeListeners: [Double: (DownloadEventResult) -> Void] = [:]
-  private var errorListeners: [Double: (DownloadEventResult) -> Void] = [:]
-  private var canBeResumedListeners: [Double: (DownloadEventResult) -> Void] = [:]
+  private var beginListeners: [Double: any Callback<(DownloadEventResult), Void>] = [:]
+  private var progressListeners: [Double: any Callback<(DownloadEventResult), Void>] = [:]
+  private var completeListeners: [Double: any Callback<(DownloadEventResult), Void>] = [:]
+  private var errorListeners: [Double: any Callback<(DownloadEventResult), Void>] = [:]
+  private var canBeResumedListeners: [Double: any Callback<(DownloadEventResult), Void>] = [:]
   
   // Downloader instances per jobId
   private var downloaders: [Int: Downloader] = [:]
@@ -39,29 +43,29 @@ class Fs2: HybridFs2Spec {
   // Store continuations per jobId for downloadFile
   private var downloadContinuations: [Int: CheckedContinuation<Double, Error>] = [:]
   
-  override init() {
+  override init() throws {
     self.cachesDirectoryPath = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.path ?? ""
     self.documentDirectoryPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
     self.temporaryDirectoryPath = NSTemporaryDirectory()
     self.libraryDirectoryPath = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.path ?? ""
     self.mainBundlePath = Bundle.main.bundlePath
-    super.init()
+    try super.init()
     self.downloader.delegate = self
   }
   
-  func readFile(filepath: String) -> Promise<ArrayBuffer> {
-    return Promise<ArrayBuffer>.async {
+  func readFile(filepath: String) -> any Promise<ArrayBuffer> {
+    return .async {
       let fileManager = FileManager.default
       var isDir: ObjCBool = false
       
       guard fileManager.fileExists(atPath: filepath, isDirectory: &isDir) else {
         // Match original library's ENOENT error for file not found
-        throw RuntimeError.error(withMessage: "ENOENT: no such file or directory, open '\(filepath)'")
+        throw RuntimeError("ENOENT: no such file or directory, open '\(filepath)'")
       }
       
       guard !isDir.boolValue else {
         // Match original library's EISDIR error for path is a directory
-        throw RuntimeError.error(withMessage: "EISDIR: path is a directory, not a file: \(filepath)")
+        throw RuntimeError("EISDIR: path is a directory, not a file: \(filepath)")
       }
       
       do {
@@ -70,23 +74,25 @@ class Fs2: HybridFs2Spec {
         return arrayBufferHolder
       } catch {
         // Catch other potential errors during file reading (e.g., permissions)
-        throw RuntimeError.error(withMessage: "EREAD: Failed to read file at path \(filepath): \(error.localizedDescription)")
+        throw RuntimeError("EREAD: Failed to read file at path \(filepath): \(error.localizedDescription)")
       }
     }
   }
   
-  func writeFile(filepath: String, data: ArrayBuffer, options: FileOptions?) -> Promise<Void> {
+  func writeFile(filepath: String, data: ArrayBuffer, options: FileOptions?) -> any Promise<Void> {
     // Buffers arriving from JS are non-owning and unsafe past this synchronous
     // call; ones that already own their memory need no copy at all.
-    let copiedBuffer = data.asOwning()
+    // `ArrayBuffer` is a non-`Sendable` C++ type, so it is turned into `Data` (which is) before
+    // `.async` takes the closure across threads.
+    let fileData = data.asOwning().toData(copyIfNeeded: true)
 
-    return Promise<Void>.async {
+    return .async {
       let fileManager = FileManager.default
       var isDir: ObjCBool = false
       
       // Check if path is a directory
       if fileManager.fileExists(atPath: filepath, isDirectory: &isDir) && isDir.boolValue {
-        throw RuntimeError.error(withMessage: "EISDIR: path is a directory, cannot write file: \(filepath)")
+        throw RuntimeError("EISDIR: path is a directory, cannot write file: \(filepath)")
       }
       
       // Check if parent directory exists, create if not.
@@ -96,11 +102,10 @@ class Fs2: HybridFs2Spec {
         do {
           try fileManager.createDirectory(at: parentDirectoryURL, withIntermediateDirectories: true, attributes: nil)
         } catch {
-          throw RuntimeError.error(withMessage: "EMKDIRP: Failed to create parent directories for path \(filepath): \(error.localizedDescription)")
+          throw RuntimeError("EMKDIRP: Failed to create parent directories for path \(filepath): \(error.localizedDescription)")
         }
       }
       
-      let fileData = copiedBuffer.toData(copyIfNeeded: true) // Convert ArrayBuffer to Data
       let attributes = Self.protectionAttributes(options?.fileProtection)
 
       // Two paths on purpose. `Data.write(to:)` cannot set attributes, and applying protection
@@ -113,19 +118,19 @@ class Fs2: HybridFs2Spec {
           try fileData.write(to: URL(fileURLWithPath: filepath))
           return // Return Void on success
         } catch {
-          throw RuntimeError.error(withMessage: "EWRITE: Failed to write file to path \(filepath): \(error.localizedDescription)")
+          throw RuntimeError("EWRITE: Failed to write file to path \(filepath): \(error.localizedDescription)")
         }
       }
 
       guard fileManager.createFile(atPath: filepath, contents: fileData, attributes: attributes) else {
-        throw RuntimeError.error(withMessage: "EWRITE: Failed to write file to path \(filepath)")
+        throw RuntimeError("EWRITE: Failed to write file to path \(filepath)")
       }
       return // Return Void on success
     }
   }
   
-  func mkdir(filepath: String, options: MkdirOptions?) -> Promise<Void> {
-    return Promise<Void>.async {
+  func mkdir(filepath: String, options: MkdirOptions?) -> any Promise<Void> {
+    return .async {
       let fileManager = FileManager.default
       // `excludedFromBackup` maps to NSURLIsExcludedFromBackupKey, which applies to a URL
       // rather than to createDirectory's attributes, so it is handled after creation below.
@@ -160,13 +165,13 @@ class Fs2: HybridFs2Spec {
           // So, we might not need this specific check unless we want to differentiate "created now" vs "already existed".
           // For now, let\'s assume standard createDirectory behavior is fine.
         }
-        throw RuntimeError.error(withMessage: "EMKDIR: Failed to create directory at path \(filepath): \(error.localizedDescription)")
+        throw RuntimeError("EMKDIR: Failed to create directory at path \(filepath): \(error.localizedDescription)")
       }
     }
   }
   
-  func exists(filepath: String) -> Promise<Bool> {
-    return Promise<Bool>.async {
+  func exists(filepath: String) -> any Promise<Bool> {
+    return .async {
       let fileManager = FileManager.default
       // fileExists(atPath:) returns true if the file or directory exists, which is what we want.
       // It doesn't throw an error, just returns false if not found or on other errors (like permission issues for a component of the path).
@@ -174,8 +179,8 @@ class Fs2: HybridFs2Spec {
     }
   }
   
-  public func unlink(filepath: String) throws -> Promise<Void> {
-    return Promise.async {
+  public func unlink(filepath: String) throws -> any Promise<Void> {
+    return .async {
       let fileManager = FileManager.default
       // Nitro uses file:// scheme, remove it for direct file system access
       let path = Self.normalizePath(filepath)
@@ -183,7 +188,7 @@ class Fs2: HybridFs2Spec {
       guard fileManager.fileExists(atPath: path) else {
         // 3.x rejected ENOENT here (master:ios/RNFSManager.m:213-214), and Android rejects
         // ENOENT too, so resolving would leave the two platforms disagreeing on the same call.
-        throw RuntimeError.error(withMessage: "ENOENT: no such file or directory, open '\(path)'")
+        throw RuntimeError("ENOENT: no such file or directory, open '\(path)'")
       }
       
       do {
@@ -234,17 +239,17 @@ class Fs2: HybridFs2Spec {
     return path
   }
   
-  func readDir(dirPath: String) -> Promise<[ReadDirItem]> {
-    return Promise<[ReadDirItem]>.async {
+  func readDir(dirPath: String) -> any Promise<[ReadDirItem]> {
+    return .async {
       let fileManager = FileManager.default
       let normalizedDirPath = Self.normalizePath(dirPath)
       var isDirObj: ObjCBool = false
       
       guard fileManager.fileExists(atPath: normalizedDirPath, isDirectory: &isDirObj) else {
-        throw RuntimeError.error(withMessage: "ENOENT: Directory not found at path: \(normalizedDirPath)")
+        throw RuntimeError("ENOENT: Directory not found at path: \(normalizedDirPath)")
       }
       guard isDirObj.boolValue else {
-        throw RuntimeError.error(withMessage: "ENOTDIR: Path is not a directory: \(normalizedDirPath)")
+        throw RuntimeError("ENOTDIR: Path is not a directory: \(normalizedDirPath)")
       }
       
       do {
@@ -277,19 +282,19 @@ class Fs2: HybridFs2Spec {
         }
         return dirItems
       } catch {
-        throw RuntimeError.error(withMessage: "EREADDIR: Failed to read directory at path \(normalizedDirPath): \(error.localizedDescription)")
+        throw RuntimeError("EREADDIR: Failed to read directory at path \(normalizedDirPath): \(error.localizedDescription)")
       }
     }
   }
   
-  func stat(filepath: String) -> Promise<NativeStatResult> {
-    return Promise<NativeStatResult>.async {
+  func stat(filepath: String) -> any Promise<NativeStatResult> {
+    return .async {
       let fileManager = FileManager.default
       let normalizedFilepath = Self.normalizePath(filepath)
       var isDirObj: ObjCBool = false
       
       guard fileManager.fileExists(atPath: normalizedFilepath, isDirectory: &isDirObj) else {
-        throw RuntimeError.error(withMessage: "ENOENT: File or directory not found at path: \(normalizedFilepath)")
+        throw RuntimeError("ENOENT: File or directory not found at path: \(normalizedFilepath)")
       }
       
       do {
@@ -315,29 +320,29 @@ class Fs2: HybridFs2Spec {
           originalFilepath: normalizedFilepath
         )
       } catch {
-        throw RuntimeError.error(withMessage: "ESTAT: Failed to get stat for path \(normalizedFilepath): \(error.localizedDescription)")
+        throw RuntimeError("ESTAT: Failed to get stat for path \(normalizedFilepath): \(error.localizedDescription)")
       }
     }
   }
   
-  func hash(filepath: String, algorithm: HashAlgorithm) -> Promise<String> {
-    return Promise<String>.async {
+  func hash(filepath: String, algorithm: HashAlgorithm) -> any Promise<String> {
+    return .async {
       let normalizedFilepath = Self.normalizePath(filepath)
       let fileManager = FileManager.default
       var isDirObj: ObjCBool = false
       
       guard fileManager.fileExists(atPath: normalizedFilepath, isDirectory: &isDirObj) else {
-        throw RuntimeError.error(withMessage: "ENOENT: File not found at path: \(normalizedFilepath)")
+        throw RuntimeError("ENOENT: File not found at path: \(normalizedFilepath)")
       }
       
       guard !isDirObj.boolValue else {
-        throw RuntimeError.error(withMessage: "EISDIR: Path is a directory, cannot hash: \(normalizedFilepath)")
+        throw RuntimeError("EISDIR: Path is a directory, cannot hash: \(normalizedFilepath)")
       }
       
       let fileURL = URL(fileURLWithPath: normalizedFilepath)
       
       guard let fileData = try? Data(contentsOf: fileURL) else {
-        throw RuntimeError.error(withMessage: "EREAD: Could not read file data from path: \(normalizedFilepath)")
+        throw RuntimeError("EREAD: Could not read file data from path: \(normalizedFilepath)")
       }
       
       var digest = [UInt8]()
@@ -369,15 +374,15 @@ class Fs2: HybridFs2Spec {
     }
   }
   
-  func moveFile(filepath: String, destPath: String, options: FileOptions?) -> Promise<Void> {
-    return Promise<Void>.async {
+  func moveFile(filepath: String, destPath: String, options: FileOptions?) -> any Promise<Void> {
+    return .async {
       let fileManager = FileManager.default
       let normalizedFilepath = Self.normalizePath(filepath)
       let normalizedDestPath = Self.normalizePath(destPath)
       
       // Check if source exists
       guard fileManager.fileExists(atPath: normalizedFilepath) else {
-        throw RuntimeError.error(withMessage: "ENOENT: Source file not found at path: \(normalizedFilepath)")
+        throw RuntimeError("ENOENT: Source file not found at path: \(normalizedFilepath)")
       }
       
       // If destination is a directory, append the source filename to the destination path
@@ -413,7 +418,7 @@ class Fs2: HybridFs2Spec {
           try fileManager.removeItem(atPath: normalizedFilepath) // Delete original after successful copy
         } catch let fallbackError {
           // If both move and copy-delete fail, throw an error reflecting the move operation
-          throw RuntimeError.error(withMessage: "EMOVE: Failed to move file from \(normalizedFilepath) to \(finalDestPath). Move error: \(error.localizedDescription). Fallback copy error: \(fallbackError.localizedDescription)")
+          throw RuntimeError("EMOVE: Failed to move file from \(normalizedFilepath) to \(finalDestPath). Move error: \(error.localizedDescription). Fallback copy error: \(fallbackError.localizedDescription)")
         }
       }
 
@@ -425,15 +430,15 @@ class Fs2: HybridFs2Spec {
     }
   }
   
-  func copyFile(filepath: String, destPath: String, options: FileOptions?) -> Promise<Void> {
-    return Promise<Void>.async {
+  func copyFile(filepath: String, destPath: String, options: FileOptions?) -> any Promise<Void> {
+    return .async {
       let fileManager = FileManager.default
       let normalizedFilepath = Self.normalizePath(filepath)
       let normalizedDestPath = Self.normalizePath(destPath)
       
       // Check if source exists
       guard fileManager.fileExists(atPath: normalizedFilepath) else {
-        throw RuntimeError.error(withMessage: "ENOENT: Source file not found at path: \(normalizedFilepath)")
+        throw RuntimeError("ENOENT: Source file not found at path: \(normalizedFilepath)")
       }
       
       // If destination is a directory, append the source filename to the destination path
@@ -459,7 +464,7 @@ class Fs2: HybridFs2Spec {
         }
         try fileManager.copyItem(atPath: normalizedFilepath, toPath: finalDestPath)
       } catch {
-        throw RuntimeError.error(withMessage: "ECOPY: Failed to copy file from \(normalizedFilepath) to \(finalDestPath): \(error.localizedDescription)")
+        throw RuntimeError("ECOPY: Failed to copy file from \(normalizedFilepath) to \(finalDestPath): \(error.localizedDescription)")
       }
 
       // Outside the do/catch so a protection failure is not reported as a copy failure.
@@ -468,21 +473,21 @@ class Fs2: HybridFs2Spec {
     }
   }
   
-  func appendFile(filepath: String, data: ArrayBuffer) -> Promise<Void> {
+  func appendFile(filepath: String, data: ArrayBuffer) -> any Promise<Void> {
     // Buffers arriving from JS are non-owning and unsafe past this synchronous
     // call; ones that already own their memory need no copy at all.
-    let copiedBuffer = data.asOwning()
+    // `ArrayBuffer` is a non-`Sendable` C++ type, so it is turned into `Data` (which is) before
+    // `.async` takes the closure across threads.
+    let fileData = data.asOwning().toData(copyIfNeeded: true)
     
-    return Promise<Void>.async {
+    return .async {
       let normalizedPath = Self.normalizePath(filepath)
       let fileManager = FileManager.default
       
       var isDir: ObjCBool = false
       if fileManager.fileExists(atPath: normalizedPath, isDirectory: &isDir) && isDir.boolValue {
-        throw RuntimeError.error(withMessage: "EISDIR: Path is a directory, cannot append: \(normalizedPath)")
+        throw RuntimeError("EISDIR: Path is a directory, cannot append: \(normalizedPath)")
       }
-      
-      let fileData = copiedBuffer.toData(copyIfNeeded: true)
       
       if let fileHandle = FileHandle(forUpdatingAtPath: normalizedPath) {
         defer {
@@ -498,7 +503,7 @@ class Fs2: HybridFs2Spec {
           try fileHandle.write(contentsOf: fileData)
           return
         } catch {
-          throw RuntimeError.error(withMessage: "EAPPEND: Failed to append data to file \(normalizedPath): \(error.localizedDescription)")
+          throw RuntimeError("EAPPEND: Failed to append data to file \(normalizedPath): \(error.localizedDescription)")
         }
       } else {
         // File does not exist, create it and write data (same as writeFile essentially)
@@ -511,19 +516,19 @@ class Fs2: HybridFs2Spec {
           try fileData.write(to: URL(fileURLWithPath: normalizedPath))
           return
         } catch {
-          throw RuntimeError.error(withMessage: "EWRITE: Failed to create and write file at path \(normalizedPath) during append operation: \(error.localizedDescription)")
+          throw RuntimeError("EWRITE: Failed to create and write file at path \(normalizedPath) during append operation: \(error.localizedDescription)")
         }
       }
     }
   }
   
-  func getFSInfo() -> Promise<FSInfoResult> {
-    return Promise<FSInfoResult>.async {
+  func getFSInfo() -> any Promise<FSInfoResult> {
+    return .async {
       let fileManager = FileManager.default
       // Get the path to the app's documents directory, which is part of the sandbox.
       // File system attributes are typically queried against a path within the target file system.
       guard let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-        throw RuntimeError.error(withMessage: "EPATH: Could not determine documents directory path.")
+        throw RuntimeError("EPATH: Could not determine documents directory path.")
       }
       
       do {
@@ -532,7 +537,7 @@ class Fs2: HybridFs2Spec {
         let freeSpace = attributes[.systemFreeSize] as? NSNumber
         
         guard let total = totalSpace, let free = freeSpace else {
-          throw RuntimeError.error(withMessage: "EATTR: Could not retrieve file system size attributes.")
+          throw RuntimeError("EATTR: Could not retrieve file system size attributes.")
         }
         
         // totalSpaceEx/freeSpaceEx describe Android external storage and have no iOS
@@ -544,20 +549,20 @@ class Fs2: HybridFs2Spec {
           freeSpaceEx: nil
         )
       } catch {
-        throw RuntimeError.error(withMessage: "EFSINFO: Failed to get file system info: \(error.localizedDescription)")
+        throw RuntimeError("EFSINFO: Failed to get file system info: \(error.localizedDescription)")
       }
     }
   }
   
-  func read(filepath: String, length: Double, position: Double) -> Promise<ArrayBuffer> {
-    return Promise<ArrayBuffer>.async {
+  func read(filepath: String, length: Double, position: Double) -> any Promise<ArrayBuffer> {
+    return .async {
       // `UInt64(position)`/`Int(length)` below trap on a negative, NaN or infinite double,
       // which aborts the process instead of rejecting. `write` already guards its position.
       guard position.isFinite, position >= 0 else {
-        throw RuntimeError.error(withMessage: "EINVAL: position must be a non-negative finite number, got \(position)")
+        throw RuntimeError("EINVAL: position must be a non-negative finite number, got \(position)")
       }
       guard length.isFinite, length >= 0 else {
-        throw RuntimeError.error(withMessage: "EINVAL: length must be a non-negative finite number, got \(length)")
+        throw RuntimeError("EINVAL: length must be a non-negative finite number, got \(length)")
       }
 
       let normalizedPath = Self.normalizePath(filepath)
@@ -565,11 +570,11 @@ class Fs2: HybridFs2Spec {
 
       var isDir: ObjCBool = false
       guard fileManager.fileExists(atPath: normalizedPath, isDirectory: &isDir) else {
-        throw RuntimeError.error(withMessage: "ENOENT: File not found at path: \(normalizedPath)")
+        throw RuntimeError("ENOENT: File not found at path: \(normalizedPath)")
       }
       
       guard !isDir.boolValue else {
-        throw RuntimeError.error(withMessage: "EISDIR: Path is a directory, cannot read: \(normalizedPath)")
+        throw RuntimeError("EISDIR: Path is a directory, cannot read: \(normalizedPath)")
       }
       
       if let fileHandle = FileHandle(forReadingAtPath: normalizedPath) {
@@ -592,30 +597,30 @@ class Fs2: HybridFs2Spec {
           let arrayBufferHolder = try ArrayBuffer.copy(data: data)
           return arrayBufferHolder
         } catch {
-          throw RuntimeError.error(withMessage: "EREAD: Failed to read file at path \(normalizedPath): \(error.localizedDescription)")
+          throw RuntimeError("EREAD: Failed to read file at path \(normalizedPath): \(error.localizedDescription)")
         }
       } else {
-        throw RuntimeError.error(withMessage: "EOPEN: Failed to open file at path \(normalizedPath)")
+        throw RuntimeError("EOPEN: Failed to open file at path \(normalizedPath)")
       }
     }
   }
   
-  func write(filepath: String, data: ArrayBuffer, position: Double?) -> Promise<Void> {
+  func write(filepath: String, data: ArrayBuffer, position: Double?) -> any Promise<Void> {
     // Buffers arriving from JS are non-owning and unsafe past this synchronous call, so the
     // copy has to happen here rather than inside the async closure below. Reading it there
     // trapped in `toData(copyIfNeeded:)` on every call. Same treatment as `writeFile`.
-    let copiedBuffer = data.asOwning()
+    // `ArrayBuffer` is a non-`Sendable` C++ type, so it is turned into `Data` (which is) before
+    // `.async` takes the closure across threads.
+    let fileData = data.asOwning().toData(copyIfNeeded: false)
 
-    return Promise<Void>.async {
+    return .async {
       let normalizedPath = Self.normalizePath(filepath)
       let fileManager = FileManager.default
 
       var isDir: ObjCBool = false
       if fileManager.fileExists(atPath: normalizedPath, isDirectory: &isDir) && isDir.boolValue {
-        throw RuntimeError.error(withMessage: "EISDIR: Path is a directory, cannot write: \(normalizedPath)")
+        throw RuntimeError("EISDIR: Path is a directory, cannot write: \(normalizedPath)")
       }
-
-      let fileData = copiedBuffer.toData(copyIfNeeded: false)
 
       // If file doesn't exist, create it with the data and return
       if !fileManager.fileExists(atPath: normalizedPath) {
@@ -624,12 +629,12 @@ class Fs2: HybridFs2Spec {
           do {
             try fileManager.createDirectory(at: parentDirectoryURL, withIntermediateDirectories: true, attributes: nil)
           } catch {
-            throw RuntimeError.error(withMessage: "EMKDIRP: Failed to create parent directories for path \(normalizedPath): \(error.localizedDescription)")
+            throw RuntimeError("EMKDIRP: Failed to create parent directories for path \(normalizedPath): \(error.localizedDescription)")
           }
         }
         let success = fileManager.createFile(atPath: normalizedPath, contents: fileData, attributes: nil)
         if !success {
-          throw RuntimeError.error(withMessage: "ENOENT: no such file or directory, open '\(normalizedPath)'")
+          throw RuntimeError("ENOENT: no such file or directory, open '\(normalizedPath)'")
         }
         return
       }
@@ -653,22 +658,22 @@ class Fs2: HybridFs2Spec {
           try fileHandle.write(contentsOf: fileData)
           return
         } catch {
-          throw RuntimeError.error(withMessage: "EWRITE: Failed to write data to file \(normalizedPath): \(error.localizedDescription)")
+          throw RuntimeError("EWRITE: Failed to write data to file \(normalizedPath): \(error.localizedDescription)")
         }
       } else {
-        throw RuntimeError.error(withMessage: "EOPEN: Failed to open file at path \(normalizedPath)")
+        throw RuntimeError("EOPEN: Failed to open file at path \(normalizedPath)")
       }
     }
   }
   
-  func touch(filepath: String, mtime: Double?, ctime: Double?) -> Promise<Void> {
-    return Promise<Void>.async {
+  func touch(filepath: String, mtime: Double?, ctime: Double?) -> any Promise<Void> {
+    return .async {
       let fileManager = FileManager.default
       let normalizedPath = Self.normalizePath(filepath)
       var isDir: ObjCBool = false
       
       guard fileManager.fileExists(atPath: normalizedPath, isDirectory: &isDir) else {
-        throw RuntimeError.error(withMessage: "ENOENT: no such file, open '\(normalizedPath)'")
+        throw RuntimeError("ENOENT: no such file, open '\(normalizedPath)'")
       }
       
       var attributes = [FileAttributeKey: Any]()
@@ -687,7 +692,7 @@ class Fs2: HybridFs2Spec {
         try fileManager.setAttributes(attributes, ofItemAtPath: normalizedPath)
         return
       } catch {
-        throw RuntimeError.error(withMessage: "ETOUCH: Failed to touch file at path \(normalizedPath): \(error.localizedDescription)")
+        throw RuntimeError("ETOUCH: Failed to touch file at path \(normalizedPath): \(error.localizedDescription)")
       }
     }
   }
@@ -696,8 +701,8 @@ class Fs2: HybridFs2Spec {
   func downloadFile(
     options: DownloadFileOptions,
     headers: [String: String]?
-  ) -> Promise<Double> {
-    return Promise<Double>.async {
+  ) -> any Promise<Double> {
+    return .async {
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Double, Error>) in
         let processedHeaders: [String: String]? = headers
 
@@ -713,7 +718,7 @@ class Fs2: HybridFs2Spec {
           
           self.downloaderQueue.sync {
             for cb in self.errorListeners.values {
-              cb(errorEvent)
+              cb.callAndForget(errorEvent)
             }
           }
           continuation.resume(throwing: NSError(domain: "RNFS", code: 0, userInfo: [NSLocalizedDescriptionKey: "Invalid URL: \(options.fromUrl)"]))
@@ -735,8 +740,8 @@ class Fs2: HybridFs2Spec {
     }
   }
   
-  func stopDownload(jobId: Double) -> Promise<Void> {
-    return Promise<Void>.async {
+  func stopDownload(jobId: Double) -> any Promise<Void> {
+    return .async {
       let intJobId = Int(jobId)
       self.downloaderQueue.sync {
         if let downloader = self.downloaders[intJobId] {
@@ -746,8 +751,8 @@ class Fs2: HybridFs2Spec {
     }
   }
   
-  func resumeDownload(jobId: Double) -> Promise<Void> {
-    return Promise<Void>.async {
+  func resumeDownload(jobId: Double) -> any Promise<Void> {
+    return .async {
       let intJobId = Int(jobId)
       self.downloaderQueue.sync {
         self.downloaders[intJobId]?.resumeDownload()
@@ -755,8 +760,8 @@ class Fs2: HybridFs2Spec {
     }
   }
   
-  func isResumable(jobId: Double) -> Promise<Bool> {
-    return Promise<Bool>.async {
+  func isResumable(jobId: Double) -> any Promise<Bool> {
+    return .async {
       let intJobId = Int(jobId)
       return self.downloaderQueue.sync {
         self.downloaders[intJobId]?.isResumable() ?? false
@@ -765,54 +770,54 @@ class Fs2: HybridFs2Spec {
   }
 
   // download listeners
-  func listenToDownloadBegin(jobId: Double, onDownloadBegin: ((DownloadEventResult) -> Void)?) -> (() -> Void) {
+  func listenToDownloadBegin(jobId: Double, onDownloadBegin: (any Callback<(DownloadEventResult), Void>)?) -> any Callback<(), Void> {
     if let cb = onDownloadBegin {
       self.downloaderQueue.sync { self.beginListeners[jobId] = cb }
     }
-    return { [weak self] in self?.downloaderQueue.sync { _ = self?.beginListeners.removeValue(forKey: jobId) } }
+    return .native { [weak self] in self?.downloaderQueue.sync { _ = self?.beginListeners.removeValue(forKey: jobId) } }
   }
 
-  func listenToDownloadProgress(jobId: Double, onDownloadProgress: ((DownloadEventResult) -> Void)?) -> (() -> Void) {
+  func listenToDownloadProgress(jobId: Double, onDownloadProgress: (any Callback<(DownloadEventResult), Void>)?) -> any Callback<(), Void> {
     if let cb = onDownloadProgress {
       self.downloaderQueue.sync { self.progressListeners[jobId] = cb }
     }
-    return { [weak self] in self?.downloaderQueue.sync { _ = self?.progressListeners.removeValue(forKey: jobId) } }
+    return .native { [weak self] in self?.downloaderQueue.sync { _ = self?.progressListeners.removeValue(forKey: jobId) } }
   }
 
-  func listenToDownloadComplete(jobId: Double, onDownloadComplete: ((DownloadEventResult) -> Void)?) -> (() -> Void) {
+  func listenToDownloadComplete(jobId: Double, onDownloadComplete: (any Callback<(DownloadEventResult), Void>)?) -> any Callback<(), Void> {
     if let cb = onDownloadComplete {
       self.downloaderQueue.sync { self.completeListeners[jobId] = cb }
     }
-    return { [weak self] in self?.downloaderQueue.sync { _ = self?.completeListeners.removeValue(forKey: jobId) } }
+    return .native { [weak self] in self?.downloaderQueue.sync { _ = self?.completeListeners.removeValue(forKey: jobId) } }
   }
 
-  func listenToDownloadError(jobId: Double, onDownloadError: ((DownloadEventResult) -> Void)?) -> (() -> Void) {
+  func listenToDownloadError(jobId: Double, onDownloadError: (any Callback<(DownloadEventResult), Void>)?) -> any Callback<(), Void> {
     if let cb = onDownloadError {
       self.downloaderQueue.sync { self.errorListeners[jobId] = cb }
     }
-    return { [weak self] in self?.downloaderQueue.sync { _ = self?.errorListeners.removeValue(forKey: jobId) } }
+    return .native { [weak self] in self?.downloaderQueue.sync { _ = self?.errorListeners.removeValue(forKey: jobId) } }
   }
 
-  func listenToDownloadCanBeResumed(jobId: Double, onDownloadCanBeResumed: ((DownloadEventResult) -> Void)?) -> (() -> Void) {
+  func listenToDownloadCanBeResumed(jobId: Double, onDownloadCanBeResumed: (any Callback<(DownloadEventResult), Void>)?) -> any Callback<(), Void> {
     if let cb = onDownloadCanBeResumed {
       self.downloaderQueue.sync { self.canBeResumedListeners[jobId] = cb }
     }
-    return { [weak self] in self?.downloaderQueue.sync { _ = self?.canBeResumedListeners.removeValue(forKey: jobId) } }
+    return .native { [weak self] in self?.downloaderQueue.sync { _ = self?.canBeResumedListeners.removeValue(forKey: jobId) } }
   }
 
   // misc
   // Android-only. 3.x had no iOS implementation at all, so these threw a TypeError at the
   // call site; rejecting ENOTSUP keeps them loud and says why, and matches the iOS MediaStore
   // stubs. Resolving [] would read as "the scan found nothing".
-  func scanFile(path: String) -> Promise<[String]> {
-    return Promise<[String]>.async {
-      throw RuntimeError.error(withMessage: "ENOTSUP: scanFile is not supported on iOS")
+  func scanFile(path: String) -> any Promise<[String]> {
+    return .async {
+      throw RuntimeError("ENOTSUP: scanFile is not supported on iOS")
     }
   }
 
-  func getAllExternalFilesDirs() -> Promise<[String]> {
-    return Promise<[String]>.async {
-      throw RuntimeError.error(withMessage: "ENOTSUP: getAllExternalFilesDirs is not supported on iOS")
+  func getAllExternalFilesDirs() -> any Promise<[String]> {
+    return .async {
+      throw RuntimeError("ENOTSUP: getAllExternalFilesDirs is not supported on iOS")
     }
   }
 }
@@ -822,28 +827,28 @@ class Fs2: HybridFs2Spec {
 extension Fs2: DownloaderDelegate {
   func downloadDidBegin(jobId: Int, contentLength: Int64, headers: [AnyHashable: Any]?) {
     let headersDict = headers ?? [:]
-    let tempHeaderMap = AnyMap()
+    var headerMap: [String: String] = [:]
 
     for (key, value) in headersDict {
       if let keyStr = key as? String, let valueStr = value as? String {
-        tempHeaderMap.setString(key: keyStr, value: valueStr)
+        headerMap[keyStr] = valueStr
       }
     }
 
     let event = DownloadEventResult(
       jobId: Double(jobId),
-      headers: tempHeaderMap,
+      headers: headerMap,
       contentLength: Double(contentLength),
       statusCode: nil,
       bytesWritten: nil,
       error: nil
     )
 
-    var listener: ((DownloadEventResult) -> Void)?
+    var listener: (any Callback<(DownloadEventResult), Void>)?
     self.downloaderQueue.sync {
       listener = self.beginListeners[Double(jobId)]
     }
-    listener?(event)
+    listener?.callAndForget(event)
   }
 
   func downloadDidProgress(jobId: Int, contentLength: Int64, bytesWritten: Int64) {
@@ -856,11 +861,11 @@ extension Fs2: DownloaderDelegate {
       error: nil
     )
 
-    var listener: ((DownloadEventResult) -> Void)?
+    var listener: (any Callback<(DownloadEventResult), Void>)?
     self.downloaderQueue.sync {
       listener = self.progressListeners[Double(jobId)]
     }
-    listener?(event)
+    listener?.callAndForget(event)
   }
 
   func downloadDidComplete(jobId: Int, statusCode: Int, bytesWritten: Int64) {
@@ -873,11 +878,11 @@ extension Fs2: DownloaderDelegate {
       error: nil
     )
 
-    var listener: ((DownloadEventResult) -> Void)?
+    var listener: (any Callback<(DownloadEventResult), Void>)?
     self.downloaderQueue.sync {
       listener = self.completeListeners[Double(jobId)]
     }
-    listener?(result)
+    listener?.callAndForget(result)
   }
 
   func downloadDidError(jobId: Int, error: Error) {
@@ -890,7 +895,7 @@ extension Fs2: DownloaderDelegate {
       error: error.localizedDescription
     )
 
-    var listener: ((DownloadEventResult) -> Void)?
+    var listener: (any Callback<(DownloadEventResult), Void>)?
     var continuation: CheckedContinuation<Double, Error>?
     self.downloaderQueue.sync {
       listener = self.errorListeners[Double(jobId)]
@@ -899,7 +904,7 @@ extension Fs2: DownloaderDelegate {
       // DNS failure, a write error - because cleanup resumes whatever is still registered.
       continuation = self.downloadContinuations.removeValue(forKey: jobId)
     }
-    listener?(event)
+    listener?.callAndForget(event)
     continuation?.resume(throwing: error)
   }
 
@@ -912,11 +917,11 @@ extension Fs2: DownloaderDelegate {
       bytesWritten: nil,
       error: nil
     )
-    var listener: ((DownloadEventResult) -> Void)?
+    var listener: (any Callback<(DownloadEventResult), Void>)?
     self.downloaderQueue.sync {
       listener = self.canBeResumedListeners[Double(jobId)]
     }
-    listener?(event)
+    listener?.callAndForget(event)
   }
 
   // Always called in a defer/finally block from Downloader
