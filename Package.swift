@@ -14,6 +14,7 @@ let swiftSources = ((try? FileManager.default.contentsOfDirectory(atPath: Contex
     .filter { $0.hasSuffix(".swift") }
     .sorted()
     .map { "ios/" + $0 }
+precondition(!swiftSources.isEmpty, "RNFS2: no Swift sources found in ios/")
 
 addNitrogenTargets(to: package, swiftSources: swiftSources)
 
