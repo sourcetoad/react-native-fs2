@@ -1,15 +1,5 @@
 # Changelog
 
-# v5.0.0-alpha.0 (Unreleased)
- * **Breaking:** Moves to [Nitro Modules](https://nitro.margelo.com) 1.0 nightly. `react-native-nitro-modules` and `nitro-core` are required at exactly `1.0.0-nightly.141.gd8c0fd3b1c0d`.
- * **Breaking:** Requires React Native >= 0.88.
- * **Breaking:** iOS builds through Swift Package Manager only, via the library's own `Package.swift` (requires Xcode 27 / Swift 6.4). `RNFS2.podspec` is now an empty stub, so CocoaPods apps must stay on 4.x.
- * (iOS) The privacy manifest now ships in the SwiftPM resource bundle (`RNFS2_RNFS2.bundle/PrivacyInfo.xcprivacy`).
- * (iOS) Stream read/write loops run at user-initiated priority instead of background, so paused or backpressured streams no longer stall.
- * `DownloadEventResult.headers` is typed `Record<string, string>` (was Nitro's `AnyMap`); the runtime shape is unchanged. The rest of the public JS API is unchanged; native objects are now constructed with `new` internally.
- * Example app upgraded to React Native 0.89.
- * See [UPGRADING.md](./UPGRADING.md) for upgrade instructions and the compatibility table in [README.md](./README.md#compatibility).
-
 # v4.0.2 (October 28, 2026)
  * [#155](https://github.com/sourcetoad/react-native-fs2/pull/155) - Improve Android 10 (Samsung) MediaStore handling.
 
