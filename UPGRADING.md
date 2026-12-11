@@ -23,7 +23,7 @@ See the [compatibility table](./README.md#compatibility) in the README to pick a
 1. **Upgrade React Native to 0.88 or newer.** The example app is on 0.89.0.
 2. **Install the library and the Nitro nightly:**
    ```bash
-   npm i --save react-native-fs2@5.0.0-alpha.0
+   npm i --save react-native-fs2@5
    npm i --save --save-exact react-native-nitro-modules@1.0.0-nightly.141.gd8c0fd3b1c0d nitro-core@1.0.0-nightly.141.gd8c0fd3b1c0d
    ```
 3. **Convert iOS to SwiftPM.** In your app directory:
