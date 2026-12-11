@@ -11,22 +11,90 @@ protocol DownloaderDelegate: AnyObject {
   func downloadCleanup(jobId: Int)
 }
 
-class Downloader: NSObject, URLSessionDownloadDelegate {
-  weak var delegate: DownloaderDelegate?
+/// `@unchecked Sendable`: the public API runs on Fs2's `downloaderQueue`, the delegate callbacks on
+/// URLSession's delegate queue, and `stopDownload`'s cancel handler on yet another thread. Every
+/// field is therefore behind `lock`, one field access at a time, like `Fs2Stream`'s state classes.
+/// The lock is never held while calling `delegate`: Fs2 calls in here from inside
+/// `downloaderQueue.sync`, and its delegate methods take that queue, so holding it would deadlock.
+/// Read-modify-write sequences (progress throttling, status code) run only on the serial delegate
+/// queue, so per-field locking is enough.
+final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+  private let lock = NSLock()
+
+  private func sync<T>(_ body: () -> T) -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return body()
+  }
+
+  private weak var _delegate: DownloaderDelegate?
+  var delegate: DownloaderDelegate? {
+    get { sync { _delegate } }
+    set { sync { _delegate = newValue } }
+  }
 
   // Single download state
-  private var jobId: Int = 1
-  private var url: URL?
-  private var destination: String?
-  private var task: URLSessionDownloadTask?
-  private var resumeData: Data?
-  private var session: URLSession?
-  private var expectedContentLength: Int64 = -1
-  private var headers: [String: String]?
-  private var options: DownloadFileOptions?
-  private var statusCode: Int? = nil
-  private var lastProgressEmitTimestamp: TimeInterval = 0
-  private var lastProgressValue: Int = -1
+  private var _jobId: Int = 1
+  private var _url: URL?
+  private var _destination: String?
+  private var _task: URLSessionDownloadTask?
+  private var _resumeData: Data?
+  private var _session: URLSession?
+  private var _expectedContentLength: Int64 = -1
+  private var _headers: [String: String]?
+  private var _options: DownloadFileOptions?
+  private var _statusCode: Int? = nil
+  private var _lastProgressEmitTimestamp: TimeInterval = 0
+  private var _lastProgressValue: Int = -1
+
+  private var jobId: Int {
+    get { sync { _jobId } }
+    set { sync { _jobId = newValue } }
+  }
+  private var url: URL? {
+    get { sync { _url } }
+    set { sync { _url = newValue } }
+  }
+  private var destination: String? {
+    get { sync { _destination } }
+    set { sync { _destination = newValue } }
+  }
+  private var task: URLSessionDownloadTask? {
+    get { sync { _task } }
+    set { sync { _task = newValue } }
+  }
+  private var resumeData: Data? {
+    get { sync { _resumeData } }
+    set { sync { _resumeData = newValue } }
+  }
+  private var session: URLSession? {
+    get { sync { _session } }
+    set { sync { _session = newValue } }
+  }
+  private var expectedContentLength: Int64 {
+    get { sync { _expectedContentLength } }
+    set { sync { _expectedContentLength = newValue } }
+  }
+  private var headers: [String: String]? {
+    get { sync { _headers } }
+    set { sync { _headers = newValue } }
+  }
+  private var options: DownloadFileOptions? {
+    get { sync { _options } }
+    set { sync { _options = newValue } }
+  }
+  private var statusCode: Int? {
+    get { sync { _statusCode } }
+    set { sync { _statusCode = newValue } }
+  }
+  private var lastProgressEmitTimestamp: TimeInterval {
+    get { sync { _lastProgressEmitTimestamp } }
+    set { sync { _lastProgressEmitTimestamp = newValue } }
+  }
+  private var lastProgressValue: Int {
+    get { sync { _lastProgressValue } }
+    set { sync { _lastProgressValue = newValue } }
+  }
 
   // MARK: - Public API
 
