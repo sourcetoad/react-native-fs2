@@ -1,4 +1,5 @@
 module.exports = {
+  plugins: [['@babel/plugin-syntax-decorators', { version: '2023-11' }]],
   overrides: [
     {
       exclude: /\/node_modules\//,

@@ -1,5 +1,4 @@
-import { NitroModules } from 'react-native-nitro-modules';
-import type { Fs2 } from './nitro/Fs2.nitro';
+import { Fs2 } from './nitro/Fs2.nitro';
 import type {
   MkdirOptions,
   FileOptions,
@@ -59,7 +58,7 @@ import {
 /**
  * Nitro Hybrid Objects
  */
-const RNFS2Nitro = NitroModules.createHybridObject<Fs2>('Fs2');
+const RNFS2Nitro = new Fs2();
 
 /**
  * Download job/event management

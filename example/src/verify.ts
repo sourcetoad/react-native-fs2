@@ -378,12 +378,14 @@ export async function runVerification(): Promise<Report> {
     async () => {
       const dest = `${root}/downloaded.jpg`;
       const seen = { begin: false, progress: false, complete: false };
+      let beginHeaders: unknown;
 
       const { jobId, promise } = RNFS.downloadFile({
         fromUrl: DOWNLOAD_URL,
         toFile: dest,
-        begin: () => {
+        begin: (event) => {
           seen.begin = true;
+          beginHeaders = event.headers;
         },
         progress: () => {
           seen.progress = true;
@@ -422,6 +424,26 @@ export async function runVerification(): Promise<Report> {
       // what Metro sends, legitimately produces neither. Asserting them would test the
       // server's framing rather than this library. They are reported below instead.
 
+      // When `begin` did fire, its `headers` must be the Record<string, string> the public
+      // type promises: a plain object with at least one key and only string values.
+      let headersDetail = 'begin not fired';
+      if (seen.begin) {
+        assert(
+          typeof beginHeaders === 'object' &&
+            beginHeaders !== null &&
+            !Array.isArray(beginHeaders),
+          `begin headers was ${JSON.stringify(beginHeaders)}, expected a plain object`
+        );
+        const entries = Object.entries(beginHeaders as Record<string, unknown>);
+        assert(entries.length > 0, 'begin headers was an empty object');
+        const bad = entries.find(([, v]) => typeof v !== 'string');
+        assert(
+          bad === undefined,
+          `begin header ${bad?.[0]} was ${typeof bad?.[1]}, expected string`
+        );
+        headersDetail = `headers=${entries.length} keys`;
+      }
+
       const stat = await RNFS.stat(dest);
       assert(
         stat.size === result.bytesWritten,
@@ -432,7 +454,8 @@ export async function runVerification(): Promise<Report> {
         `jobId=${result.jobId} statusCode=${result.statusCode}` +
         `${result.statusCode === 200 ? '' : ' (remote host said so, not our code)'} ` +
         `bytesWritten=${result.bytesWritten} onDisk=${stat.size} ` +
-        `callbacks(begin/progress/complete)=${seen.begin}/${seen.progress}/${seen.complete}`
+        `callbacks(begin/progress/complete)=${seen.begin}/${seen.progress}/${seen.complete} ` +
+        headersDetail
       );
     }
   );

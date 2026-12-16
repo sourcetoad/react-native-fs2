@@ -43,19 +43,21 @@ const VerifyScreen = ({ report, error, onRunAgain }: Props) => {
             {report.platform} {String(report.osVersion)} · {report.ranAt}
           </Text>
           {report.checks.map((c) => (
-            <Text
-              key={c.name}
-              style={
-                c.status === 'fail'
-                  ? styles.fail
-                  : c.status === 'skip'
-                    ? styles.skip
-                    : styles.pass
-              }
-            >
-              {c.status === 'pass' ? '✓' : c.status === 'fail' ? '✗' : '–'}{' '}
-              {c.name} — {c.detail}
-            </Text>
+            <View key={c.name}>
+              <Text
+                style={
+                  c.status === 'fail'
+                    ? styles.fail
+                    : c.status === 'skip'
+                      ? styles.skip
+                      : styles.pass
+                }
+              >
+                {c.status === 'pass' ? '✓' : c.status === 'fail' ? '✗' : '○'}{' '}
+                {c.name}
+              </Text>
+              {c.detail ? <Text style={styles.detail}>{c.detail}</Text> : null}
+            </View>
           ))}
         </>
       )}
@@ -71,6 +73,7 @@ const styles = StyleSheet.create({
   pass: { color: '#137333', fontSize: 12, marginTop: 4 },
   fail: { color: '#c5221f', fontSize: 12, fontWeight: '700', marginTop: 4 },
   skip: { color: '#8a8a8a', fontSize: 12, marginTop: 4 },
+  detail: { color: '#8a8a8a', fontSize: 11, marginTop: 1, marginLeft: 14 },
 });
 
 export default VerifyScreen;
