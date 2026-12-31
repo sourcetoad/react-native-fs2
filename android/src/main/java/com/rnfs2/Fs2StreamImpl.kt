@@ -3,6 +3,8 @@ package com.rnfs2
 import com.margelo.nitro.NitroModules
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.ArrayBuffer
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.invoke
 import com.margelo.nitro.fs2.*
 import com.rnfs2.utils.Fs2Util
 import com.rnfs2.utils.StreamError
@@ -737,58 +739,58 @@ open class Fs2StreamImpl() : HybridFs2StreamSpec() {
     // --- Event Listener Registration ---
     override fun listenToReadStreamData(
         streamId: String,
-        onData: (event: ReadStreamDataEvent) -> Promise<Promise<Boolean>>
-    ): () -> Unit {
-        readStreamDataListeners[streamId] = onData
-        return { readStreamDataListeners.remove(streamId) }
+        onData: Callback<(event: ReadStreamDataEvent) -> Promise<Boolean>>
+    ): Callback<() -> Unit> {
+        readStreamDataListeners[streamId] = { event: ReadStreamDataEvent -> onData(event) }
+        return Callback.native<() -> Unit> { readStreamDataListeners.remove(streamId) }
     }
 
     override fun listenToReadStreamProgress(
         streamId: String,
-        onProgress: (event: ReadStreamProgressEvent) -> Unit
-    ): () -> Unit {
-        readStreamProgressListeners[streamId] = onProgress
-        return { readStreamProgressListeners.remove(streamId) }
+        onProgress: Callback<(event: ReadStreamProgressEvent) -> Unit>
+    ): Callback<() -> Unit> {
+        readStreamProgressListeners[streamId] = { event: ReadStreamProgressEvent -> onProgress(event) }
+        return Callback.native<() -> Unit> { readStreamProgressListeners.remove(streamId) }
     }
 
     override fun listenToReadStreamEnd(
         streamId: String,
-        onEnd: (event: ReadStreamEndEvent) -> Unit
-    ): () -> Unit {
-        readStreamEndListeners[streamId] = onEnd
-        return { readStreamEndListeners.remove(streamId) }
+        onEnd: Callback<(event: ReadStreamEndEvent) -> Unit>
+    ): Callback<() -> Unit> {
+        readStreamEndListeners[streamId] = { event: ReadStreamEndEvent -> onEnd(event) }
+        return Callback.native<() -> Unit> { readStreamEndListeners.remove(streamId) }
     }
 
     override fun listenToReadStreamError(
         streamId: String,
-        onError: (event: ReadStreamErrorEvent) -> Unit
-    ): () -> Unit {
-        readStreamErrorListeners[streamId] = onError
-        return { readStreamErrorListeners.remove(streamId) }
+        onError: Callback<(event: ReadStreamErrorEvent) -> Unit>
+    ): Callback<() -> Unit> {
+        readStreamErrorListeners[streamId] = { event: ReadStreamErrorEvent -> onError(event) }
+        return Callback.native<() -> Unit> { readStreamErrorListeners.remove(streamId) }
     }
 
     override fun listenToWriteStreamProgress(
         streamId: String,
-        onProgress: (event: WriteStreamProgressEvent) -> Unit
-    ): () -> Unit {
-        writeStreamProgressListeners[streamId] = onProgress
-        return { writeStreamProgressListeners.remove(streamId) }
+        onProgress: Callback<(event: WriteStreamProgressEvent) -> Unit>
+    ): Callback<() -> Unit> {
+        writeStreamProgressListeners[streamId] = { event: WriteStreamProgressEvent -> onProgress(event) }
+        return Callback.native<() -> Unit> { writeStreamProgressListeners.remove(streamId) }
     }
 
     override fun listenToWriteStreamFinish(
         streamId: String,
-        onFinish: (event: WriteStreamFinishEvent) -> Unit
-    ): () -> Unit {
-        writeStreamFinishListeners[streamId] = onFinish
-        return { writeStreamFinishListeners.remove(streamId) }
+        onFinish: Callback<(event: WriteStreamFinishEvent) -> Unit>
+    ): Callback<() -> Unit> {
+        writeStreamFinishListeners[streamId] = { event: WriteStreamFinishEvent -> onFinish(event) }
+        return Callback.native<() -> Unit> { writeStreamFinishListeners.remove(streamId) }
     }
 
     override fun listenToWriteStreamError(
         streamId: String,
-        onError: (event: WriteStreamErrorEvent) -> Unit
-    ): () -> Unit {
-        writeStreamErrorListeners[streamId] = onError
-        return { writeStreamErrorListeners.remove(streamId) }
+        onError: Callback<(event: WriteStreamErrorEvent) -> Unit>
+    ): Callback<() -> Unit> {
+        writeStreamErrorListeners[streamId] = { event: WriteStreamErrorEvent -> onError(event) }
+        return Callback.native<() -> Unit> { writeStreamErrorListeners.remove(streamId) }
     }
 
     // WriteStreamStateImpl: extends WriteStreamState with queue and outputStream

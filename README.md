@@ -30,25 +30,52 @@ We will continue to support this library for as long as we use it.
 - 🔒 **Type Safe**: Full TypeScript support with end-to-end type safety
 - 🎯 **Cross Platform**: iOS and Android support
 
-### Installation
-```bash
-npm i --save react-native-fs2
-# Peer dependency required
-npm i --save react-native-nitro-modules
-```
+### Compatibility
 
-#### Supported React Native Versions
+> **Using CocoaPods on iOS? Stay on react-native-fs2 4.x.** 5.x builds on iOS only through Swift Package Manager (SwiftPM). Its `RNFS2.podspec` is an empty stub that exists so the React Native CLI can discover the package; a CocoaPods app that installs 5.x gets an empty pod and fails at runtime because the native module is not registered.
+
+| Your app | react-native-fs2 | Nitro Modules | iOS toolchain | Why |
+|----------|------------------|---------------|---------------|-----|
+| React Native 0.82 – 0.87 | 4.x | `react-native-nitro-modules@^0.37.1` | Xcode supported by your React Native version | Nitro 1.0 requires React Native ≥ 0.88, and React Native < 0.88 does not read a library's `swiftpmConfig` |
+| React Native 0.88+ with **CocoaPods** on iOS | 4.x (5.x works on Android only) | `react-native-nitro-modules@^0.37.1` | Xcode supported by your React Native version | Nitro 1.0 ships no CocoaPods sources |
+| React Native 0.88+ with **SwiftPM** on iOS | 5.x | `react-native-nitro-modules` and `nitro-core` at exactly `1.0.0-nightly.141.gd8c0fd3b1c0d` | Xcode 27 / Swift 6.4, iOS 16+ | the 5.x target |
+
+One release cannot cover both: Nitro 0.37 has no SwiftPM support and Nitro 1.0 has no CocoaPods support. New work lands in 5.x; 4.x (Nitro 0.37, CocoaPods, React Native ≥ 0.82) will be maintained with fixes on a `4.x` branch.
+
+Older majors:
+
 | react-native-fs2 | react-native |
 |------------------|--------------|
-| 4.x (nitro)      | >=0.82       |
 | 3.4.x            | >=0.82       |
 | 3.0.x            | >=0.69       |
+
+### Installation
+
+#### 5.x (React Native 0.88+, SwiftPM on iOS)
+```bash
+npm i --save react-native-fs2@5
+# Peer dependencies required, pinned to this exact nightly
+npm i --save --save-exact react-native-nitro-modules@1.0.0-nightly.141.gd8c0fd3b1c0d nitro-core@1.0.0-nightly.141.gd8c0fd3b1c0d
+```
+
+On iOS the app must use Swift Package Manager. To convert a CocoaPods app, run in your app directory:
+```bash
+npx react-native spm add --deintegrate
+```
+react-native-fs2 ships its own `Package.swift`; the SwiftPM autolinker logs `Self-managed: RNFS2 → … (using its own Package.swift)`. Every other native dependency in the app needs a `Package.swift` too. See [UPGRADING.md](UPGRADING.md#migrating-from-v4x-to-v50) for the full checklist.
+
+#### 4.x (React Native 0.82+, CocoaPods on iOS)
+```bash
+npm i --save react-native-fs2@^4
+# Peer dependency required
+npm i --save react-native-nitro-modules@^0.37.1
+```
 
 ### Changelog
 Changes can be found in [CHANGELOG.md](CHANGELOG.md)
 
 ### Upgrading
-Migrating from v3.x to v4.x? See [UPGRADING.md](UPGRADING.md).
+Moving from v4.x to v5.0, or from v3.x to v4.x? See [UPGRADING.md](UPGRADING.md).
 
 ### What's New in 4.x
 

@@ -3,6 +3,8 @@ package com.rnfs2
 import com.facebook.react.bridge.ReadableMap
 import com.margelo.nitro.NitroModules
 import com.margelo.nitro.core.ArrayBuffer
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.invoke
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.fs2.*
 import com.rnfs2.utils.FsError
@@ -488,43 +490,43 @@ open class Fs2Impl() : HybridFs2Spec() {
 
     override fun listenToDownloadBegin(
         jobId: Double,
-        onDownloadBegin: ((event: DownloadEventResult) -> Unit)?
-    ): () -> Unit {
-        listeners.beginListeners[jobId] = onDownloadBegin
-        return { listeners.beginListeners.remove(jobId) }
+        onDownloadBegin: Callback<(event: DownloadEventResult) -> Unit>?
+    ): Callback<() -> Unit> {
+        listeners.beginListeners[jobId] = onDownloadBegin?.let { cb -> { event: DownloadEventResult -> cb(event) } }
+        return Callback.native<() -> Unit> { listeners.beginListeners.remove(jobId) }
     }
 
     override fun listenToDownloadProgress(
         jobId: Double,
-        onDownloadProgress: ((event: DownloadEventResult) -> Unit)?
-    ): () -> Unit {
-        listeners.progressListeners[jobId] = onDownloadProgress
-        return { listeners.progressListeners.remove(jobId) }
+        onDownloadProgress: Callback<(event: DownloadEventResult) -> Unit>?
+    ): Callback<() -> Unit> {
+        listeners.progressListeners[jobId] = onDownloadProgress?.let { cb -> { event: DownloadEventResult -> cb(event) } }
+        return Callback.native<() -> Unit> { listeners.progressListeners.remove(jobId) }
     }
 
     override fun listenToDownloadComplete(
         jobId: Double,
-        onDownloadComplete: ((result: DownloadEventResult) -> Unit)?
-    ): () -> Unit {
-        listeners.completeListeners[jobId] = onDownloadComplete
-        return { listeners.completeListeners.remove(jobId) }
+        onDownloadComplete: Callback<(result: DownloadEventResult) -> Unit>?
+    ): Callback<() -> Unit> {
+        listeners.completeListeners[jobId] = onDownloadComplete?.let { cb -> { result: DownloadEventResult -> cb(result) } }
+        return Callback.native<() -> Unit> { listeners.completeListeners.remove(jobId) }
     }
 
     override fun listenToDownloadError(
         jobId: Double,
-        onDownloadError: ((event: DownloadEventResult) -> Unit)?
-    ): () -> Unit {
-        listeners.errorListeners[jobId] = onDownloadError
-        return { listeners.errorListeners.remove(jobId) }
+        onDownloadError: Callback<(event: DownloadEventResult) -> Unit>?
+    ): Callback<() -> Unit> {
+        listeners.errorListeners[jobId] = onDownloadError?.let { cb -> { event: DownloadEventResult -> cb(event) } }
+        return Callback.native<() -> Unit> { listeners.errorListeners.remove(jobId) }
     }
 
     // iOS only: No-op on Android
     override fun listenToDownloadCanBeResumed(
         jobId: Double,
-        onDownloadCanBeResumed: ((event: DownloadEventResult) -> Unit)?
-    ): () -> Unit {
+        onDownloadCanBeResumed: Callback<(event: DownloadEventResult) -> Unit>?
+    ): Callback<() -> Unit> {
         // No-op, Android does not support download can-be-resumed events
-        return {}
+        return Callback.native<() -> Unit> {}
     }
 
     override fun getAllExternalFilesDirs(): Promise<Array<String>> {

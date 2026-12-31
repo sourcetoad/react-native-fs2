@@ -1,8 +1,8 @@
 // `var`, uninitialised: see the note in index.test.tsx.
 var mockNitro: any;
 
-jest.mock('react-native-nitro-modules', () => ({
-  NitroModules: { createHybridObject: () => (mockNitro ??= {}) },
+jest.mock('../nitro/Fs2Stream.nitro', () => ({
+  Fs2Stream: jest.fn().mockImplementation(() => (mockNitro ??= {})),
 }));
 
 import {

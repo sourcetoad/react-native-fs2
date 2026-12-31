@@ -1,5 +1,4 @@
-import { NitroModules } from 'react-native-nitro-modules';
-import type { MediaStore as NitroMediaStore } from './nitro/MediaStore.nitro';
+import { MediaStore as NitroMediaStore } from './nitro/MediaStore.nitro';
 
 /**
  * Helpers
@@ -16,8 +15,7 @@ import type {
 /**
  * Nitro Hybrid Objects
  */
-const RNFSMediaStoreManager =
-  NitroModules.createHybridObject<NitroMediaStore>('MediaStore');
+const RNFSMediaStoreManager = new NitroMediaStore();
 
 /**
  * MediaStore

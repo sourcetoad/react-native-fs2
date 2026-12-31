@@ -1,4 +1,6 @@
-import type { HybridObject, AnyMap } from 'react-native-nitro-modules';
+import { Android, Apple, type HybridObject } from 'nitro-core';
+
+export * from '#nitro/Fs2';
 
 export interface ReadDirItem {
   name: string;
@@ -78,7 +80,7 @@ export interface DownloadFileOptions {
 export type DownloadEventResult = {
   // This is the payload for a download completion event
   jobId: number; // jobId is a number (double) for cross-platform compatibility
-  headers?: AnyMap;
+  headers?: Record<string, string>;
   contentLength?: number;
   statusCode?: number;
   bytesWritten?: number;
@@ -94,7 +96,11 @@ export type HashAlgorithm =
   | 'sha384'
   | 'sha512';
 
-export interface Fs2 extends HybridObject<{ ios: 'swift'; android: 'kotlin' }> {
+@Apple({ language: 'swift', implementation: { className: 'Fs2' } })
+@Android({ language: 'kotlin', implementation: { className: 'Fs2' } })
+export declare class Fs2 extends HybridObject {
+  public constructor();
+
   // Path Constants
   readonly cachesDirectoryPath: string;
   readonly externalCachesDirectoryPath: string; // Android only

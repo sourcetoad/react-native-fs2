@@ -221,16 +221,10 @@ class RNFSMediaStoreManager {
         try {
             val resolver = context.contentResolver
             val queryUri:String = query.uri ?: ""
-            val queryMediaType: String = query.mediaType.toString()
             val queryFilename: String = query.fileName ?: ""
             val queryRelativePath: String = query.relativePath ?: ""
 
-            val mediaCollectionType = try {
-                MediaCollectionType.valueOf(queryMediaType)
-            } catch (e: IllegalArgumentException) {
-                Log.e("RNFS2", "Invalid media type provided: $queryMediaType")
-                return null
-            }
+            val mediaCollectionType = query.mediaType
 
             val mediaURI =
                 if (queryUri.isNotEmpty()) queryUri.toUri()

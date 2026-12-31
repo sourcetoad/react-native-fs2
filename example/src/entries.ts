@@ -26,7 +26,7 @@ export const ENTRIES: Entry[] = [
   {
     key: 'example1',
     title: 'Example #1',
-    summary: 'mkdir, writeFile and readFile — the basic round trip',
+    summary: 'mkdir, writeFile and readFile: the basic round trip',
     component: Example1,
   },
   {
